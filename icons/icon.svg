@@ -2,7 +2,6 @@
   <rect width="512" height="512" rx="112" fill="#166534"/>
   <circle cx="256" cy="256" r="174" fill="#fff"/>
   <circle cx="256" cy="256" r="142" fill="#f59e0b"/>
-  <path d="M153 170h206v52H153zm0 68h206v52H153zm0 68h206v52H153z" fill="#166534" opacity=".16"/>
-  <text x="256" y="286" text-anchor="middle" font-family="system-ui, sans-serif" font-size="118" font-weight="900" fill="#166534">75</text>
-  <text x="256" y="346" text-anchor="middle" font-family="system-ui, sans-serif" font-size="35" font-weight="800" letter-spacing="9" fill="#166534">BINGO</text>
+  <text x="256" y="284" text-anchor="middle" font-family="system-ui, sans-serif" font-size="112" font-weight="900" fill="#166534">BC</text>
+  <text x="256" y="340" text-anchor="middle" font-family="system-ui, sans-serif" font-size="26" font-weight="800" letter-spacing="4" fill="#166534">BINGO CHACIN</text>
 </svg>

@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "Bingo 75 Bolas en Vivo",
-  "short_name": "Bingo 75",
-  "description": "Juega Bingo de 75 bolas en vivo y consulta tus cartones.",
+  "name": "Bingo Chacin",
+  "short_name": "Bingo Chacin",
+  "description": "Bingo Chacin en vivo.",
   "lang": "es",
   "start_url": "./",
   "scope": "./",

@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Bingo 75 Bolas en Vivo - 600 Lotes</title>
+  <title>Bingo Chacin</title>
   <meta name="theme-color" content="#166534">
   <meta name="description" content="Juega Bingo de 75 bolas en vivo y consulta tus cartones.">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Bingo 75">
+  <meta name="apple-mobile-web-app-title" content="Bingo Chacin">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
@@ -77,6 +77,9 @@
     .reservation-item.offline { background: #f1f5f9; }
     .reservation-item.locked { background: #fee2e2; }
     .winner-item.tie { border: 2px solid #f59e0b; background: #fffbeb; }
+    #reservationList .reservation-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    #reservationList .reservation-item > span { flex: 1 1 100%; }
+    #reservationList button.btn { padding: 4px 8px; font-size: .78rem; }
     .hidden { display: none; }
     .board-75 { display: grid; grid-template-columns: repeat(15, 1fr); gap: 4px; margin-top: 10px; }
     .b75-cell { padding: 6px 2px; text-align: center; background: #e2e8f0; border-radius: 4px; font-size: .85rem; font-weight: bold; cursor: pointer; }
@@ -86,7 +89,7 @@
 </head>
 <body class="role-player">
   <header>
-    <h1>🎱 BINGO 75 BOLAS <span class="status-badge" id="connStatus">Sin conectar</span></h1>
+    <h1>Bingo Chacin <span class="status-badge" id="connStatus">Sin conectar</span></h1>
     <div class="tabs">
       <button class="tab-btn active" id="btnTabPlayer" onclick="switchTab('player')">🎫 Mis Cartones</button>
       <button class="tab-btn" id="btnTabAdmin" onclick="switchTab('admin')">🎙️ Organizador</button>
@@ -165,9 +168,6 @@
         <p style="font-size:.82rem;color:#475569;margin:8px 0">* Toca cualquier número abajo para marcarlo o corregirlo manualmente:</p>
         <div class="board-75" id="board75"></div>
         <section style="margin-top:18px">
-          <h3>🎫 Lotes asignados</h3><div id="reservationList" class="reservation-list">Todavía no hay lotes asignados.</div>
-        </section>
-        <section style="margin-top:18px">
           <h3>🔎 Verificar lote y cartones</h3>
           <div class="controls-row">
             <label for="adminLotInput"><strong>Lote (1 al 600):</strong></label>
@@ -184,6 +184,10 @@
         <section aria-live="polite" style="margin-top:18px">
           <h3>📜 Historial de victorias</h3>
           <div id="winnerHistory" class="reservation-list">Todavía no hay victorias confirmadas.</div>
+        </section>
+        <section style="margin-top:18px">
+          <h3>🎫 Lotes asignados</h3>
+          <div id="reservationList" class="reservation-list">Todavía no hay lotes asignados.</div>
         </section>
       </div>
     </div>
