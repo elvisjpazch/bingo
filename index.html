@@ -1,0 +1,818 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Bingo 75 Bolas en Vivo - 600 Lotes</title>
+  <meta name="theme-color" content="#166534">
+  <meta name="description" content="Juega Bingo de 75 bolas en vivo y consulta tus cartones.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Bingo 75">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icons/icon.svg">
+  <script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
+  <style>
+    :root {
+      --primary: #1e3a8a;
+      --secondary: #2563eb;
+      --accent: #f59e0b;
+      --bg: #f1f5f9;
+      --marked: #ef4444;
+      --free: #10b981;
+    }
+    body.role-player { --primary: #166534; --secondary: #15803d; --bg: #f0fdf4; --marked: #16a34a; }
+    body.role-admin { --primary: #991b1b; --secondary: #dc2626; --bg: #fef2f2; --marked: #dc2626; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: #1e293b; }
+    header {
+      background: var(--primary); color: white; padding: 12px 20px;
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
+    }
+    header h1 { margin: 0; font-size: 1.15rem; display: flex; align-items: center; gap: 8px; }
+    .status-badge { font-size: .75rem; padding: 3px 8px; border-radius: 12px; background: #64748b; color: white; font-weight: bold; }
+    .status-badge.online { background: #16a34a; }
+    .tabs { display: flex; gap: 8px; }
+    .tab-btn { background: #ffffff26; border: 0; color: white; padding: 8px 14px; border-radius: 6px; cursor: pointer; font-weight: 600; }
+    .tab-btn.active { background: var(--accent); color: #000; }
+    .container { max-width: 1100px; margin: 15px auto; padding: 0 15px; }
+    .panel { background: white; padding: 15px; border-radius: 10px; box-shadow: 0 2px 6px #00000014; margin-bottom: 15px; }
+    .controls-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; }
+    input[type="number"], input[type="text"], input[type="password"], select {
+      padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 1rem;
+    }
+    button.btn { background: var(--secondary); color: white; border: 0; padding: 9px 16px; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: .95rem; }
+    button.btn:hover { opacity: .9; }
+    button.btn:disabled { opacity: .55; cursor: not-allowed; }
+    button.btn-danger { background: #dc2626; }
+    button.btn-success { background: #059669; }
+    button.btn-whatsapp { background: #25d366; color: white; }
+    body.role-admin .btn-success { background: #b91c1c; }
+    .ball-display { display: flex; align-items: center; gap: 15px; flex-wrap: wrap; background: #eff6ff; padding: 12px; border-radius: 8px; border: 1px solid #bfdbfe; }
+    .current-ball { width: 68px; height: 68px; border-radius: 50%; background: var(--accent); color: #000; font-weight: 900; font-size: 1.45rem; display: flex; align-items: center; justify-content: center; box-shadow: 0 3px 6px #0003; }
+    .history-balls { display: flex; flex-wrap: wrap; gap: 5px; flex: 1; }
+    .mini-ball { background: var(--primary); color: white; padding: 4px 8px; border-radius: 12px; font-size: .85rem; font-weight: bold; }
+    .mode-banner { background: #fef3c7; color: #92400e; padding: 6px 12px; border-radius: 6px; font-weight: 700; font-size: .9rem; margin-bottom: 10px; display: inline-block; }
+    .room-box { background: #dcfce7; border: 2px dashed #16a34a; padding: 10px 15px; border-radius: 8px; margin-bottom: 12px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+    body.role-admin .room-box { background: #fee2e2; border-color: #dc2626; }
+    body.role-admin #hostRoomCode, body.role-admin #peerCount { color: #991b1b !important; }
+    .lote-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 15px; }
+    .bingo-card { background: white; border: 2px solid var(--primary); border-radius: 8px; overflow: hidden; }
+    .card-header { background: var(--primary); color: white; font-weight: bold; font-size: .9rem; display: flex; justify-content: space-between; padding: 6px 10px; }
+    .bingo-letters { display: grid; grid-template-columns: repeat(5, 1fr); background: var(--secondary); color: white; font-weight: 900; text-align: center; padding: 4px 0; }
+    .bingo-cells { display: grid; grid-template-columns: repeat(5, 1fr); }
+    .cell { aspect-ratio: 1; display: flex; align-items: center; justify-content: center; border: 1px solid #e2e8f0; font-weight: 700; font-size: 1.05rem; }
+    .cell.free { background: var(--free); color: white; font-size: .75rem; }
+    .cell.marked { background: var(--marked); color: white; border-radius: 50%; transform: scale(.88); box-shadow: 0 2px 4px #0003; }
+    .winner-badge { background: #facc15; color: #000; padding: 2px 6px; border-radius: 4px; font-size: .75rem; }
+    .winner-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+    .winner-item { border: 2px solid #facc15; border-radius: 8px; padding: 10px; background: #fffbeb; }
+    .reservation-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+    .reservation-item { padding: 8px 10px; border-radius: 6px; background: #f1f5f9; }
+    .reservation-item.online { background: #dcfce7; }
+    .hidden { display: none; }
+    .board-75 { display: grid; grid-template-columns: repeat(15, 1fr); gap: 4px; margin-top: 10px; }
+    .b75-cell { padding: 6px 2px; text-align: center; background: #e2e8f0; border-radius: 4px; font-size: .85rem; font-weight: bold; cursor: pointer; }
+    .b75-cell.called { background: var(--marked); color: white; }
+    @media (max-width: 700px) { .board-75 { grid-template-columns: repeat(10, 1fr); } }
+  </style>
+</head>
+<body class="role-player">
+  <header>
+    <h1>🎱 BINGO 75 BOLAS <span class="status-badge" id="connStatus">Sin conectar</span></h1>
+    <div class="tabs">
+      <button class="tab-btn active" id="btnTabPlayer" onclick="switchTab('player')">🎫 Mis Cartones</button>
+      <button class="tab-btn" id="btnTabAdmin" onclick="switchTab('admin')">🎙️ Organizador</button>
+      <button class="tab-btn hidden" id="installButton" type="button">📲 Instalar app</button>
+    </div>
+  </header>
+  <div class="container">
+    <div class="panel">
+      <div class="mode-banner" id="modeBanner"></div>
+      <div class="ball-display">
+        <div><div style="font-size:.75rem;font-weight:bold;color:#475569">ÚLTIMA BOLA</div><div class="current-ball" id="lastBall">--</div></div>
+        <div style="flex:1">
+          <div style="font-size:.8rem;font-weight:bold;margin-bottom:5px">Bolas cantadas (<span id="countCalled">0</span>/75):</div>
+          <div class="history-balls" id="historyBalls"></div>
+        </div>
+      </div>
+    </div>
+    <div id="view-player">
+      <div class="panel">
+        <div class="controls-row">
+          <label for="roomInput"><strong>Código de Sala:</strong></label>
+          <input type="text" id="roomInput" placeholder="Ej: BINGO-123456" style="width:160px;text-transform:uppercase">
+          <button class="btn btn-success" onclick="joinRoom()">🔗 Conectar</button>
+        </div>
+        <div class="controls-row">
+          <label for="loteInput"><strong>Tu Lote (1 al 600):</strong></label>
+          <input type="number" id="loteInput" min="1" max="600" value="1" style="width:100px">
+          <button class="btn" onclick="loadLote()">Ver Lote</button>
+          <button class="btn btn-whatsapp" onclick="shareWhatsApp()">📲 Compartir en WhatsApp</button>
+        </div>
+        <p style="font-size:.82rem;color:#475569;margin:0">Al conectarte, el primer lote disponible que elijas quedará reservado para ti durante esta sala.</p>
+      </div>
+      <div id="loteContainer" class="lote-grid"></div>
+    </div>
+    <div id="view-admin" class="hidden">
+      <div class="panel" id="adminLoginBox">
+        <h3>🔒 Acceso de Organizador</h3>
+        <div class="controls-row">
+          <input type="password" id="pinInput" placeholder="Clave del organizador">
+          <button class="btn" onclick="unlockAdmin()">Iniciar Sala en Vivo</button>
+        </div>
+        <p style="font-size:.82rem;color:#475569;margin:8px 0 0">La clave solo protege el acceso en este navegador; no sustituye la autenticación de un servidor.</p>
+      </div>
+      <div class="panel hidden" id="adminControlsBox">
+        <div class="room-box">
+          <div>
+            <strong>📡 Código de tu Sala en Vivo:</strong>
+            <span id="hostRoomCode" style="font-size:1.3rem;font-weight:900;margin-left:6px">Generando...</span>
+            <div style="font-size:.8rem">Jugadores conectados ahora: <strong id="peerCount">0</strong></div>
+          </div>
+          <button class="btn btn-whatsapp" onclick="shareInviteLink()">📲 Enviar Enlace Directo al Grupo</button>
+        </div>
+        <div class="controls-row">
+          <button class="btn btn-success" onclick="drawBall()">🎲 Sacar Bola Aleatoria</button>
+          <select id="winPattern" onchange="changePattern()">
+            <option value="all">Todas las figuras (incluye cartón lleno)</option>
+            <option value="line">Figura: Línea (Horizontal, Vertical o Diagonal)</option>
+            <option value="corners">Figura: 4 esquinas</option>
+            <option value="largeCross">Figura: Cruz grande</option>
+            <option value="smallSquare">Figura: Cuadro pequeño</option>
+            <option value="full">Figura: Cartón Lleno (Apagón)</option>
+          </select>
+          <button class="btn btn-danger" onclick="resetGame()">🔄 Nueva Partida</button>
+        </div>
+        <p style="font-size:.82rem;color:#475569;margin:8px 0">* Toca cualquier número abajo para marcarlo o corregirlo manualmente:</p>
+        <div class="board-75" id="board75"></div>
+        <section style="margin-top:18px">
+          <h3>🎫 Lotes asignados</h3><div id="reservationList" class="reservation-list">Todavía no hay lotes asignados.</div>
+        </section>
+        <section style="margin-top:18px">
+          <h3>🔎 Verificar lote y cartones</h3>
+          <div class="controls-row">
+            <label for="adminLotInput"><strong>Lote (1 al 600):</strong></label>
+            <input type="number" id="adminLotInput" min="1" max="600" value="1" style="width:100px">
+            <button class="btn" onclick="loadAdminLote()">Ver cartones</button>
+          </div>
+          <div id="adminLotCards" class="lote-grid"></div>
+        </section>
+        <section aria-live="polite" style="margin-top:18px">
+          <h3>🏆 Cartones ganadores</h3><div id="winnerResults" class="winner-list">Aún no hay cartones ganadores.</div>
+        </section>
+      </div>
+    </div>
+  </div>
+  <script>
+    const ADMIN_PIN_KEY = "guro_admin_pin_hash";
+    const TOTAL_LOTES = 600;
+    const VALID_PATTERNS = ["all", "line", "corners", "largeCross", "smallSquare", "full"];
+
+    function mulberry32(a) {
+      return function() {
+        let t = a += 0x6D2B79F5;
+        t = Math.imul(t ^ t >>> 15, t | 1);
+        t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+        return ((t ^ t >>> 14) >>> 0) / 4294967296;
+      };
+    }
+
+    const LOTES = {};
+    function generateAllLotes() {
+      for (let l = 1; l <= TOTAL_LOTES; l++) {
+        const rng = mulberry32(l * 9973);
+        LOTES[l] = [];
+        for (let c = 0; c < 4; c++) {
+          const cols = [];
+          for (let col = 0; col < 5; col++) {
+            const min = col * 15 + 1;
+            const pool = Array.from({ length: 15 }, (_, i) => min + i);
+            for (let i = pool.length - 1; i > 0; i--) {
+              const j = Math.floor(rng() * (i + 1));
+              [pool[i], pool[j]] = [pool[j], pool[i]];
+            }
+            cols.push(pool.slice(0, 5));
+          }
+          const grid = Array.from({ length: 5 }, (_, r) =>
+            Array.from({ length: 5 }, (_, col) => r === 2 && col === 2 ? "FREE" : cols[col][r])
+          );
+          LOTES[l].push({ id: `${l}-${["A", "B", "C", "D"][c]}`, grid });
+        }
+      }
+    }
+
+    let calledBalls = [];
+    let winPattern = "all";
+    let currentLote = 1;
+    let peer = null;
+    let hostPeer = null;
+    let hostConn = null;
+    let hostAuthenticated = false;
+    let playerId = localStorage.getItem("guro_player_id");
+    if (!playerId) {
+      if (!window.crypto?.randomUUID) throw new Error("Este navegador no admite identificadores seguros.");
+      playerId = crypto.randomUUID();
+      localStorage.setItem("guro_player_id", playerId);
+    }
+    let claimedLote = null;
+    let pendingLote = null;
+    const connections = [];
+    const lotReservations = new Map();
+    const playerReservations = new Map();
+    let myRoomCode = "";
+
+    function setStatus(text, isOnline) {
+      const el = document.getElementById("connStatus");
+      el.textContent = text;
+      el.classList.toggle("online", Boolean(isOnline));
+    }
+
+    function switchTab(tab) {
+      document.getElementById("view-player").classList.toggle("hidden", tab !== "player");
+      document.getElementById("view-admin").classList.toggle("hidden", tab !== "admin");
+      document.getElementById("btnTabPlayer").classList.toggle("active", tab === "player");
+      document.getElementById("btnTabAdmin").classList.toggle("active", tab === "admin");
+      document.body.classList.toggle("role-player", tab === "player");
+      document.body.classList.toggle("role-admin", tab === "admin");
+    }
+
+    async function hashPin(pin) {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(pin));
+      return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+    }
+
+    async function unlockAdmin() {
+      const pinInput = document.getElementById("pinInput");
+      const pin = pinInput.value;
+      if (!pin) return alert("Ingresa una clave");
+      if (!window.crypto?.subtle) return alert("Este navegador no admite la protección con clave.");
+      try {
+        const pinHash = await hashPin(pin);
+        let savedHash = localStorage.getItem(ADMIN_PIN_KEY);
+        if (!savedHash) {
+          const confirmation = prompt("Confirma la clave nueva del organizador:");
+          if (confirmation === null || confirmation !== pin) {
+            alert("La clave no coincide.");
+            pinInput.value = "";
+            return;
+          }
+          localStorage.setItem(ADMIN_PIN_KEY, pinHash);
+          savedHash = pinHash;
+        }
+        if (pinHash !== savedHash) {
+          alert("Clave incorrecta");
+          pinInput.value = "";
+          return;
+        }
+        pinInput.value = "";
+        hostAuthenticated = true;
+        document.getElementById("adminLoginBox").classList.add("hidden");
+        document.getElementById("adminControlsBox").classList.remove("hidden");
+        startHost();
+      } catch (error) {
+        console.error("No se pudo validar la clave del organizador.", error);
+        alert("No se pudo validar la clave en este navegador.");
+      }
+    }
+
+    function randomRoomCode() {
+      return "BINGO-" + String(Math.floor(100000 + Math.random() * 900000));
+    }
+
+    function peerIdFromRoom(code) {
+      return "guro-" + code.trim().toUpperCase();
+    }
+
+    function showAdminLogin() {
+      hostAuthenticated = false;
+      if (hostPeer) hostPeer.destroy();
+      hostPeer = null;
+      document.getElementById("adminLoginBox").classList.remove("hidden");
+      document.getElementById("adminControlsBox").classList.add("hidden");
+      document.getElementById("hostRoomCode").textContent = "Generando...";
+      document.getElementById("peerCount").textContent = "0";
+    }
+
+    function startHost() {
+      if (typeof Peer === "undefined") {
+        showAdminLogin();
+        setStatus("PeerJS no disponible", false);
+        alert("No se pudo cargar PeerJS. Revisa tu conexión a Internet.");
+        return;
+      }
+      if (hostPeer) hostPeer.destroy();
+      connections.length = 0;
+      lotReservations.clear();
+      playerReservations.clear();
+
+      myRoomCode = randomRoomCode();
+      document.getElementById("hostRoomCode").textContent = myRoomCode;
+      setStatus("Iniciando sala...", false);
+      let startingPeer;
+      try {
+        startingPeer = new Peer(peerIdFromRoom(myRoomCode));
+      } catch (error) {
+        console.error("No se pudo crear la sala.", error);
+        showAdminLogin();
+        setStatus("Error de sala", false);
+        alert("No se pudo iniciar la sala. Inténtalo de nuevo.");
+        return;
+      }
+      hostPeer = startingPeer;
+      startingPeer.on("open", () => {
+        if (hostPeer !== startingPeer || !hostAuthenticated) return;
+        setStatus("Sala abierta", true);
+      });
+      startingPeer.on("connection", conn => {
+        if (hostPeer !== startingPeer || !hostAuthenticated) {
+          conn.close();
+          return;
+        }
+        connections.push(conn);
+        conn.on("open", () => {
+          if (hostPeer !== startingPeer) return;
+          conn.send({ type: "state", calledBalls, winPattern });
+          updatePeerCount();
+        });
+        conn.on("data", data => {
+          if (hostPeer !== startingPeer || data?.type !== "claimLot") return;
+          const player = typeof data.playerId === "string" ? data.playerId : "";
+          const result = reservePlayerLot(player, Number(data.lote), conn);
+          conn.send({ type: "claimResult", ...result });
+          if (result.accepted) {
+            renderReservations();
+            renderWinners();
+          }
+        });
+        conn.on("close", () => {
+          updatePeerCount();
+          renderReservations();
+          renderWinners();
+        });
+        conn.on("error", error => {
+          console.error("Error en conexión de jugador.", error);
+          updatePeerCount();
+          renderReservations();
+          renderWinners();
+        });
+      });
+      startingPeer.on("disconnected", () => {
+        if (hostPeer !== startingPeer) return;
+        setStatus("Reconectando sala...", false);
+        try {
+          startingPeer.reconnect();
+        } catch (error) {
+          console.error("No se pudo reconectar la sala.", error);
+          showAdminLogin();
+          setStatus("Sala desconectada", false);
+        }
+      });
+      startingPeer.on("error", error => {
+        if (hostPeer !== startingPeer) return;
+        console.error("Error de PeerJS al iniciar la sala.", error);
+        showAdminLogin();
+        setStatus("Error de sala", false);
+        alert("No se pudo iniciar la sala: " + error.type);
+      });
+    }
+
+    function reservePlayerLot(player, lote, conn) {
+      if (!/^[\w-]{16,80}$/.test(player) || !Number.isInteger(lote) || lote < 1 || lote > TOTAL_LOTES) {
+        return { accepted: false, message: "Solicitud de lote inválida." };
+      }
+      if (conn.playerId && conn.playerId !== player) {
+        return { accepted: false, message: "Esta conexión ya tiene una identidad asignada." };
+      }
+      const existingPlayer = playerReservations.get(player);
+      if (existingPlayer && existingPlayer.lote !== lote) {
+        return { accepted: false, lote: existingPlayer.lote, message: `Ya tienes reservado el lote ${existingPlayer.lote}.` };
+      }
+      const existingLot = lotReservations.get(lote);
+      if (existingLot && existingLot.playerId !== player) {
+        return { accepted: false, message: `El lote ${lote} ya está ocupado.` };
+      }
+      if (existingPlayer?.conn && existingPlayer.conn !== conn && existingPlayer.conn.open) {
+        existingPlayer.conn.send({ type: "sessionReplaced" });
+        existingPlayer.conn.close();
+      }
+      const reservation = { playerId: player, lote, conn };
+      playerReservations.set(player, reservation);
+      lotReservations.set(lote, reservation);
+      conn.playerId = player;
+      return { accepted: true, lote };
+    }
+
+    function joinRoom() {
+      if (typeof Peer === "undefined") {
+        setStatus("PeerJS no disponible", false);
+        alert("No se pudo cargar PeerJS. Revisa tu conexión a Internet.");
+        return;
+      }
+      const code = document.getElementById("roomInput").value.trim().toUpperCase();
+      if (!/^BINGO-\d{4,6}$/.test(code)) {
+        alert("Ingresa un código válido, por ejemplo BINGO-123456.");
+        return;
+      }
+      const oldConn = hostConn;
+      hostConn = null;
+      oldConn?.close();
+      const oldPeer = peer;
+      peer = null;
+      oldPeer?.destroy();
+      claimedLote = null;
+      pendingLote = null;
+      setLotControlsLocked(false);
+      setStatus("Conectando...", false);
+
+      const joiningPeer = new Peer();
+      peer = joiningPeer;
+      joiningPeer.on("open", () => {
+        if (peer !== joiningPeer) return;
+        const conn = joiningPeer.connect(peerIdFromRoom(code), { reliable: true });
+        hostConn = conn;
+        conn.on("open", () => {
+          if (peer !== joiningPeer || hostConn !== conn) return;
+          myRoomCode = code;
+          reportSelectedLote();
+          if (pendingLote === null) setStatus("Conectado", true);
+        });
+        conn.on("data", data => {
+          if (peer !== joiningPeer || hostConn !== conn || !data || typeof data !== "object") return;
+          if (data.type === "state") applyRemoteState(data.calledBalls, data.winPattern);
+          if (data.type === "claimResult") handleClaimResult(data);
+          if (data.type === "sessionReplaced") {
+            setStatus("Esta cuenta ya está conectada en otro dispositivo.", false);
+            conn.close();
+          }
+        });
+        conn.on("close", () => {
+          if (peer !== joiningPeer || hostConn !== conn) return;
+          hostConn = null;
+          claimedLote = null;
+          pendingLote = null;
+          setLotControlsLocked(false);
+          setStatus("Desconectado", false);
+        });
+        conn.on("error", error => {
+          if (peer !== joiningPeer || hostConn !== conn) return;
+          console.error("Error de conexión con la sala.", error);
+          claimedLote = null;
+          pendingLote = null;
+          setLotControlsLocked(false);
+          setStatus("Error de conexión", false);
+        });
+      });
+      joiningPeer.on("error", error => {
+        if (peer !== joiningPeer) return;
+        console.error("Error de PeerJS al unirse a la sala.", error);
+        const failedConn = hostConn;
+        hostConn = null;
+        failedConn?.close();
+        peer = null;
+        joiningPeer.destroy();
+        claimedLote = null;
+        pendingLote = null;
+        setLotControlsLocked(false);
+        setStatus("Sala no disponible", false);
+      });
+    }
+
+    function applyRemoteState(balls, pattern) {
+      calledBalls = Array.isArray(balls)
+        ? [...new Set(balls.filter(number => Number.isInteger(number) && number >= 1 && number <= 75))]
+        : [];
+      winPattern = VALID_PATTERNS.includes(pattern) ? pattern : "all";
+      document.getElementById("winPattern").value = winPattern;
+      updateGameUI();
+    }
+
+    function updatePeerCount() {
+      for (let i = connections.length - 1; i >= 0; i--) {
+        if (!connections[i].open) connections.splice(i, 1);
+      }
+      document.getElementById("peerCount").textContent = connections.length;
+    }
+
+    function broadcastState() {
+      const state = { type: "state", calledBalls, winPattern };
+      for (let i = connections.length - 1; i >= 0; i--) {
+        if (connections[i].open) connections[i].send(state);
+        else connections.splice(i, 1);
+      }
+      updatePeerCount();
+      renderWinners();
+    }
+
+    function reportSelectedLote() {
+      if (!hostConn?.open || claimedLote !== null || pendingLote !== null) return;
+      const savedLote = Number(localStorage.getItem(`guro_lote_${myRoomCode}`));
+      const lote = Number.isInteger(savedLote) && savedLote >= 1 && savedLote <= TOTAL_LOTES ? savedLote : currentLote;
+      pendingLote = lote;
+      setLotControlsLocked(true);
+      setStatus(`Reservando lote ${lote}...`, false);
+      hostConn.send({ type: "claimLot", playerId, lote });
+    }
+
+    function handleClaimResult(result) {
+      pendingLote = null;
+      if (!result.accepted || !Number.isInteger(result.lote) || result.lote < 1 || result.lote > TOTAL_LOTES) {
+        setLotControlsLocked(false);
+        alert(result.message || "No se pudo reservar el lote.");
+        setStatus("Lote no reservado", false);
+        return;
+      }
+      claimedLote = result.lote;
+      currentLote = result.lote;
+      document.getElementById("loteInput").value = String(result.lote);
+      localStorage.setItem(`guro_lote_${myRoomCode}`, String(result.lote));
+      setLotControlsLocked(true);
+      loadLote();
+      setStatus(`Conectado · Lote ${result.lote}`, true);
+    }
+
+    function setLotControlsLocked(locked) {
+      document.getElementById("loteInput").disabled = locked;
+      document.querySelector('#view-player button[onclick="loadLote()"]').disabled = locked;
+    }
+
+    function renderWinners() {
+      const results = document.getElementById("winnerResults");
+      if (!results) return;
+      results.replaceChildren();
+      const winners = new Map();
+      lotReservations.forEach(({ lote }) => {
+        LOTES[lote].forEach(card => {
+          if (cardWins(card)) winners.set(card.id, { card, lote });
+        });
+      });
+      if (!winners.size) {
+        results.textContent = "Aún no hay cartones ganadores.";
+        return;
+      }
+      winners.forEach(({ card, lote }) => {
+        const item = document.createElement("article");
+        item.className = "winner-item";
+        const title = document.createElement("h4");
+        title.textContent = `Lote ${lote} — Cartón ${card.id}`;
+        item.append(title, createCardElement(card));
+        results.appendChild(item);
+      });
+    }
+
+    function renderReservations() {
+      const list = document.getElementById("reservationList");
+      if (!list) return;
+      list.replaceChildren();
+      if (!lotReservations.size) {
+        list.textContent = "Todavía no hay lotes asignados.";
+        return;
+      }
+      Array.from(lotReservations.values()).sort((a, b) => a.lote - b.lote).forEach(reservation => {
+        const item = document.createElement("div");
+        item.className = `reservation-item ${reservation.conn?.open ? "online" : "offline"}`;
+        item.textContent = `Lote ${reservation.lote} · ${reservation.conn?.open ? "En línea" : "Desconectado"}`;
+        list.appendChild(item);
+      });
+    }
+
+    function loadAdminLote() {
+      const input = document.getElementById("adminLotInput");
+      let lote = Number(input.value);
+      if (!Number.isInteger(lote) || lote < 1 || lote > TOTAL_LOTES) {
+        lote = 1;
+        input.value = String(lote);
+      }
+      const cards = document.getElementById("adminLotCards");
+      cards.replaceChildren();
+      LOTES[lote].forEach(card => cards.appendChild(createCardElement(card)));
+    }
+
+    function drawBall() {
+      if (!hostAuthenticated || !hostPeer?.open) return alert("Solo el organizador autorizado puede sacar bolas.");
+      const available = Array.from({ length: 75 }, (_, i) => i + 1).filter(number => !calledBalls.includes(number));
+      if (!available.length) return alert("Ya se cantaron las 75 bolas.");
+      calledBalls.push(available[Math.floor(Math.random() * available.length)]);
+      updateGameUI();
+      broadcastState();
+    }
+
+    function toggleBall(number) {
+      if (!hostAuthenticated || !hostPeer?.open) return alert("Solo el organizador autorizado puede corregir el tablero.");
+      const index = calledBalls.indexOf(number);
+      if (index >= 0) calledBalls.splice(index, 1);
+      else calledBalls.push(number);
+      updateGameUI();
+      broadcastState();
+    }
+
+    function resetGame() {
+      if (!hostAuthenticated || !hostPeer?.open) return alert("Solo el organizador autorizado puede iniciar una nueva partida.");
+      if (!confirm("¿Crear una nueva partida y borrar todas las bolas?")) return;
+      calledBalls = [];
+      updateGameUI();
+      broadcastState();
+    }
+
+    function changePattern() {
+      if (!hostAuthenticated || !hostPeer?.open) {
+        document.getElementById("winPattern").value = winPattern;
+        alert("Solo el organizador autorizado puede cambiar la figura.");
+        return;
+      }
+      const selected = document.getElementById("winPattern").value;
+      if (!VALID_PATTERNS.includes(selected)) return;
+      winPattern = selected;
+      updateGameUI();
+      broadcastState();
+    }
+
+    function updateModeBanner() {
+      const labels = {
+        all: "Figura actual: Todas las figuras (incluye cartón lleno)",
+        line: "Figura actual: Línea (Horizontal, Vertical o Diagonal)",
+        corners: "Figura actual: 4 esquinas",
+        largeCross: "Figura actual: Cruz grande",
+        smallSquare: "Figura actual: Cuadro pequeño alrededor del FREE",
+        full: "Figura actual: Cartón lleno (Apagón)"
+      };
+      document.getElementById("modeBanner").textContent = labels[winPattern];
+    }
+
+    function updateGameUI() {
+      updateModeBanner();
+      document.getElementById("countCalled").textContent = calledBalls.length;
+      document.getElementById("lastBall").textContent = calledBalls.length ? calledBalls[calledBalls.length - 1] : "--";
+      const history = document.getElementById("historyBalls");
+      history.replaceChildren();
+      calledBalls.forEach(number => {
+        const ball = document.createElement("span");
+        ball.className = "mini-ball";
+        ball.textContent = number;
+        history.appendChild(ball);
+      });
+      document.querySelectorAll(".b75-cell").forEach(cell => {
+        cell.classList.toggle("called", calledBalls.includes(Number(cell.dataset.number)));
+      });
+      if (!document.getElementById("loteContainer").classList.contains("hidden")) loadLote();
+      renderWinners();
+    }
+
+    function buildBoard75() {
+      const board = document.getElementById("board75");
+      board.replaceChildren();
+      for (let number = 1; number <= 75; number++) {
+        const cell = document.createElement("div");
+        cell.className = "b75-cell";
+        cell.dataset.number = number;
+        cell.textContent = number;
+        cell.onclick = () => toggleBall(number);
+        board.appendChild(cell);
+      }
+    }
+
+    function cardWins(card) {
+      const called = new Set(calledBalls);
+      const marked = card.grid.map(row => row.map(value => value === "FREE" || called.has(value)));
+      const hasLine =
+        marked.some(row => row.every(Boolean)) ||
+        [0, 1, 2, 3, 4].some(c => marked.every(row => row[c])) ||
+        [0, 1, 2, 3, 4].every(i => marked[i][i]) ||
+        [0, 1, 2, 3, 4].every(i => marked[i][4 - i]);
+      const hasCorners = marked[0][0] && marked[0][4] && marked[4][0] && marked[4][4];
+      const hasLargeCross = marked[2].every(Boolean) && marked.every(row => row[2]);
+      const hasSmallSquare = [1, 2, 3].every(r => [1, 2, 3].every(c => marked[r][c]));
+      const hasFullCard = marked.every(row => row.every(Boolean));
+      const patterns = { line: hasLine, corners: hasCorners, largeCross: hasLargeCross, smallSquare: hasSmallSquare, full: hasFullCard };
+      return winPattern === "all" ? Object.values(patterns).some(Boolean) : Boolean(patterns[winPattern]);
+    }
+
+    function createCardElement(card) {
+      const cardEl = document.createElement("div");
+      cardEl.className = "bingo-card";
+      const header = document.createElement("div");
+      header.className = "card-header";
+      const title = document.createElement("span");
+      title.textContent = "Cartón " + card.id;
+      header.appendChild(title);
+      if (cardWins(card)) {
+        const badge = document.createElement("span");
+        badge.className = "winner-badge";
+        badge.textContent = "¡GANADOR!";
+        header.appendChild(badge);
+      }
+      cardEl.appendChild(header);
+      const letters = document.createElement("div");
+      letters.className = "bingo-letters";
+      ["B", "I", "N", "G", "O"].forEach(letter => {
+        const el = document.createElement("span");
+        el.textContent = letter;
+        letters.appendChild(el);
+      });
+      cardEl.appendChild(letters);
+      const cells = document.createElement("div");
+      cells.className = "bingo-cells";
+      card.grid.forEach(row => row.forEach(value => {
+        const cell = document.createElement("div");
+        cell.className = "cell";
+        if (value === "FREE") {
+          cell.classList.add("free");
+          cell.textContent = "FREE";
+        } else {
+          cell.textContent = value;
+          if (calledBalls.includes(value)) cell.classList.add("marked");
+        }
+        cells.appendChild(cell);
+      }));
+      cardEl.appendChild(cells);
+      return cardEl;
+    }
+
+    function loadLote() {
+      const input = document.getElementById("loteInput");
+      let lote = Number(input.value);
+      if (claimedLote !== null) {
+        lote = claimedLote;
+        input.value = String(claimedLote);
+      }
+      if (!Number.isInteger(lote) || lote < 1 || lote > TOTAL_LOTES) {
+        lote = 1;
+        input.value = "1";
+      }
+      currentLote = lote;
+      reportSelectedLote();
+      const container = document.getElementById("loteContainer");
+      container.replaceChildren();
+      LOTES[lote].forEach(card => container.appendChild(createCardElement(card)));
+    }
+
+    function shareWhatsApp() {
+      const lote = document.getElementById("loteInput").value || "1";
+      const room = document.getElementById("roomInput").value.trim().toUpperCase();
+      const url = new URL(window.location.href);
+      if (room) url.searchParams.set("room", room);
+      url.searchParams.set("lote", lote);
+      const text = `Cartones de Bingo - Lote ${lote}${room ? ` - Sala ${room}` : ""}: ${url.href}`;
+      window.open("https://wa.me/?text=" + encodeURIComponent(text), "_blank");
+    }
+
+    function shareInviteLink() {
+      if (!myRoomCode) return;
+      const url = new URL(window.location.href);
+      url.searchParams.set("room", myRoomCode);
+      const text = `Únete a mi sala de Bingo: ${myRoomCode}\n${url.href}`;
+      window.open("https://wa.me/?text=" + encodeURIComponent(text), "_blank");
+    }
+
+    generateAllLotes();
+    buildBoard75();
+    loadLote();
+    updateGameUI();
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("room")) document.getElementById("roomInput").value = params.get("room").toUpperCase();
+    if (params.has("lote")) {
+      document.getElementById("loteInput").value = params.get("lote");
+      loadLote();
+    }
+    if (params.has("room")) joinRoom();
+  </script>
+  <script>
+    let deferredInstallPrompt = null;
+    const installButton = document.getElementById("installButton");
+
+    window.addEventListener("beforeinstallprompt", event => {
+      event.preventDefault();
+      deferredInstallPrompt = event;
+      installButton.classList.remove("hidden");
+    });
+
+    installButton.addEventListener("click", async () => {
+      if (!deferredInstallPrompt) return;
+      try {
+        await deferredInstallPrompt.prompt();
+        await deferredInstallPrompt.userChoice;
+      } catch (error) {
+        console.error("No se pudo completar la instalación.", error);
+      } finally {
+        deferredInstallPrompt = null;
+        installButton.classList.add("hidden");
+      }
+    });
+
+    window.addEventListener("appinstalled", () => {
+      deferredInstallPrompt = null;
+      installButton.classList.add("hidden");
+    });
+
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch(error => {
+          console.error("No se pudo registrar el service worker.", error);
+        });
+      });
+    }
+  </script>
+</body>
+</html>
