@@ -65,7 +65,6 @@
     .cell { aspect-ratio: 1; display: flex; align-items: center; justify-content: center; border: 1px solid #e2e8f0; font-weight: 700; font-size: 1.05rem; }
     .cell.free { background: var(--free); color: white; font-size: .75rem; }
     .cell.marked { background: var(--marked); color: white; border-radius: 50%; transform: scale(.88); box-shadow: 0 2px 4px #0003; }
-    .winner-badge { background: #facc15; color: #000; padding: 2px 6px; border-radius: 4px; font-size: .75rem; }
     .winner-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
     .winner-item { border: 2px solid #facc15; border-radius: 8px; padding: 10px; background: #fffbeb; }
     .reservation-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
@@ -106,12 +105,13 @@
           <button class="btn btn-success" onclick="joinRoom()">🔗 Conectar</button>
         </div>
         <div class="controls-row">
-          <label for="loteInput"><strong>Tu Lote (1 al 600):</strong></label>
-          <input type="number" id="loteInput" min="1" max="600" value="1" style="width:100px">
-          <button class="btn" onclick="loadLote()">Ver Lote</button>
+          <label for="loteInput"><strong>Agregar lote (1 al 600):</strong></label>
+          <input type="number" id="loteInput" min="1" max="600" value="2" style="width:100px">
+          <button class="btn" onclick="addPlayerLot()">Agregar lote</button>
           <button class="btn btn-whatsapp" onclick="shareWhatsApp()">📲 Compartir en WhatsApp</button>
         </div>
-        <p style="font-size:.82rem;color:#475569;margin:0">Al conectarte, el primer lote disponible que elijas quedará reservado para ti durante esta sala.</p>
+        <p style="font-size:.82rem;color:#475569;margin:0">Puedes agregar hasta 20 lotes. Los lotes disponibles quedarán reservados para ti al conectarte.</p>
+        <div id="selectedLots" class="reservation-list" aria-live="polite"></div>
       </div>
       <div id="loteContainer" class="lote-grid"></div>
     </div>
@@ -160,7 +160,12 @@
           <div id="adminLotCards" class="lote-grid"></div>
         </section>
         <section aria-live="polite" style="margin-top:18px">
-          <h3>🏆 Cartones ganadores</h3><div id="winnerResults" class="winner-list">Aún no hay cartones ganadores.</div>
+          <h3>🔎 Verificar cartones que cumplen la figura</h3>
+          <div id="winnerResults" class="winner-list">Aún no hay cartones para verificar.</div>
+        </section>
+        <section aria-live="polite" style="margin-top:18px">
+          <h3>📜 Historial de victorias</h3>
+          <div id="winnerHistory" class="reservation-list">Todavía no hay victorias confirmadas.</div>
         </section>
       </div>
     </div>
@@ -168,6 +173,7 @@
   <script>
     const ADMIN_PIN_KEY = "guro_admin_pin_hash";
     const TOTAL_LOTES = 600;
+    const MAX_PLAYER_LOTES = 20;
     const VALID_PATTERNS = ["all", "line", "corners", "largeCross", "smallSquare", "full"];
 
     function mulberry32(a) {
@@ -205,7 +211,11 @@
 
     let calledBalls = [];
     let winPattern = "all";
-    let currentLote = 1;
+    let selectedLotes = [1];
+    let claimedLotes = [];
+    let pendingLotes = null;
+    let winnerHistory = [];
+    let currentGameId = 1;
     let peer = null;
     let hostPeer = null;
     let hostConn = null;
@@ -216,8 +226,6 @@
       playerId = crypto.randomUUID();
       localStorage.setItem("guro_player_id", playerId);
     }
-    let claimedLote = null;
-    let pendingLote = null;
     const connections = [];
     const lotReservations = new Map();
     const playerReservations = new Map();
@@ -337,11 +345,11 @@
           updatePeerCount();
         });
         conn.on("data", data => {
-          if (hostPeer !== startingPeer || data?.type !== "claimLot") return;
+          if (hostPeer !== startingPeer || data?.type !== "claimLots") return;
           const player = typeof data.playerId === "string" ? data.playerId : "";
-          const result = reservePlayerLot(player, Number(data.lote), conn);
+          const result = reservePlayerLots(player, data.lotes, conn);
           conn.send({ type: "claimResult", ...result });
-          if (result.accepted) {
+          if (result.accepted.length) {
             renderReservations();
             renderWinners();
           }
@@ -378,30 +386,53 @@
       });
     }
 
-    function reservePlayerLot(player, lote, conn) {
-      if (!/^[\w-]{16,80}$/.test(player) || !Number.isInteger(lote) || lote < 1 || lote > TOTAL_LOTES) {
-        return { accepted: false, message: "Solicitud de lote inválida." };
+    function reservePlayerLots(player, lots, conn) {
+      if (!/^[\w-]{16,80}$/.test(player) || !Array.isArray(lots) || lots.length > MAX_PLAYER_LOTES) {
+        return { accepted: [], rejected: [], message: "Solicitud de lotes inválida." };
       }
       if (conn.playerId && conn.playerId !== player) {
-        return { accepted: false, message: "Esta conexión ya tiene una identidad asignada." };
+        return { accepted: [], rejected: [], message: "Esta conexión ya tiene una identidad asignada." };
       }
-      const existingPlayer = playerReservations.get(player);
-      if (existingPlayer && existingPlayer.lote !== lote) {
-        return { accepted: false, lote: existingPlayer.lote, message: `Ya tienes reservado el lote ${existingPlayer.lote}.` };
+
+      const requested = [...new Set(lots)];
+      const existingPlayer = playerReservations.get(player) || { lotes: new Set(), conn: null };
+
+      const accepted = [];
+      const rejected = [];
+      for (const lote of requested) {
+        if (!Number.isInteger(lote) || lote < 1 || lote > TOTAL_LOTES) {
+          rejected.push({ lote, message: "Número de lote inválido." });
+          continue;
+        }
+        if (existingPlayer.lotes.size >= MAX_PLAYER_LOTES && !existingPlayer.lotes.has(lote)) {
+          rejected.push({ lote, message: `El máximo es ${MAX_PLAYER_LOTES} lotes por jugador.` });
+          continue;
+        }
+        const owner = lotReservations.get(lote);
+        if (owner && owner.playerId !== player) {
+          rejected.push({ lote, message: `El lote ${lote} ya está ocupado.` });
+          continue;
+        }
+        existingPlayer.lotes.add(lote);
+        const reservation = { playerId: player, lote, conn };
+        lotReservations.set(lote, reservation);
+        accepted.push(lote);
       }
-      const existingLot = lotReservations.get(lote);
-      if (existingLot && existingLot.playerId !== player) {
-        return { accepted: false, message: `El lote ${lote} ya está ocupado.` };
+
+      if (accepted.length) {
+        if (existingPlayer.conn && existingPlayer.conn !== conn && existingPlayer.conn.open) {
+          existingPlayer.conn.send({ type: "sessionReplaced" });
+          existingPlayer.conn.close();
+        }
+        conn.playerId = player;
+        existingPlayer.conn = conn;
+        existingPlayer.lotes.forEach(lote => {
+          const reservation = lotReservations.get(lote);
+          if (reservation?.playerId === player) reservation.conn = conn;
+        });
+        playerReservations.set(player, existingPlayer);
       }
-      if (existingPlayer?.conn && existingPlayer.conn !== conn && existingPlayer.conn.open) {
-        existingPlayer.conn.send({ type: "sessionReplaced" });
-        existingPlayer.conn.close();
-      }
-      const reservation = { playerId: player, lote, conn };
-      playerReservations.set(player, reservation);
-      lotReservations.set(lote, reservation);
-      conn.playerId = player;
-      return { accepted: true, lote };
+      return { accepted, rejected, total: existingPlayer.lotes.size };
     }
 
     function joinRoom() {
@@ -421,8 +452,8 @@
       const oldPeer = peer;
       peer = null;
       oldPeer?.destroy();
-      claimedLote = null;
-      pendingLote = null;
+      claimedLotes = [];
+      pendingLotes = null;
       setLotControlsLocked(false);
       setStatus("Conectando...", false);
 
@@ -435,8 +466,12 @@
         conn.on("open", () => {
           if (peer !== joiningPeer || hostConn !== conn) return;
           myRoomCode = code;
-          reportSelectedLote();
-          if (pendingLote === null) setStatus("Conectado", true);
+          const savedLotes = readSavedLotes(code);
+          if (savedLotes.length) selectedLotes = savedLotes;
+          renderSelectedLotes();
+          renderPlayerCards();
+          reportSelectedLotes();
+          if (pendingLotes === null) setStatus("Conectado", true);
         });
         conn.on("data", data => {
           if (peer !== joiningPeer || hostConn !== conn || !data || typeof data !== "object") return;
@@ -450,17 +485,19 @@
         conn.on("close", () => {
           if (peer !== joiningPeer || hostConn !== conn) return;
           hostConn = null;
-          claimedLote = null;
-          pendingLote = null;
+          claimedLotes = [];
+          pendingLotes = null;
           setLotControlsLocked(false);
+          renderSelectedLotes();
           setStatus("Desconectado", false);
         });
         conn.on("error", error => {
           if (peer !== joiningPeer || hostConn !== conn) return;
           console.error("Error de conexión con la sala.", error);
-          claimedLote = null;
-          pendingLote = null;
+          claimedLotes = [];
+          pendingLotes = null;
           setLotControlsLocked(false);
+          renderSelectedLotes();
           setStatus("Error de conexión", false);
         });
       });
@@ -472,9 +509,10 @@
         failedConn?.close();
         peer = null;
         joiningPeer.destroy();
-        claimedLote = null;
-        pendingLote = null;
+        claimedLotes = [];
+        pendingLotes = null;
         setLotControlsLocked(false);
+        renderSelectedLotes();
         setStatus("Sala no disponible", false);
       });
     }
@@ -505,60 +543,184 @@
       renderWinners();
     }
 
-    function reportSelectedLote() {
-      if (!hostConn?.open || claimedLote !== null || pendingLote !== null) return;
-      const savedLote = Number(localStorage.getItem(`guro_lote_${myRoomCode}`));
-      const lote = Number.isInteger(savedLote) && savedLote >= 1 && savedLote <= TOTAL_LOTES ? savedLote : currentLote;
-      pendingLote = lote;
+    function normalizeLotes(values) {
+      if (!Array.isArray(values)) return [];
+      return [...new Set(values.map(Number).filter(lote =>
+        Number.isInteger(lote) && lote >= 1 && lote <= TOTAL_LOTES
+      ))].slice(0, MAX_PLAYER_LOTES);
+    }
+
+    function readSavedLotes(roomCode) {
+      const saved = localStorage.getItem(`guro_lotes_${roomCode}`);
+      if (saved) {
+        try {
+          return normalizeLotes(JSON.parse(saved));
+        } catch (error) {
+          console.error("No se pudieron leer los lotes guardados.", error);
+          return [];
+        }
+      }
+      const legacyLote = Number(localStorage.getItem(`guro_lote_${roomCode}`));
+      return Number.isInteger(legacyLote) && legacyLote >= 1 && legacyLote <= TOTAL_LOTES
+        ? [legacyLote]
+        : [];
+    }
+
+    function reportSelectedLotes() {
+      if (!hostConn?.open || pendingLotes !== null) return;
+      const toClaim = selectedLotes.filter(lote => !claimedLotes.includes(lote));
+      if (!toClaim.length) return;
+      pendingLotes = toClaim;
       setLotControlsLocked(true);
-      setStatus(`Reservando lote ${lote}...`, false);
-      hostConn.send({ type: "claimLot", playerId, lote });
+      setStatus(`Reservando ${toClaim.length} lote(s)...`, false);
+      hostConn.send({ type: "claimLots", playerId, lotes: toClaim });
     }
 
     function handleClaimResult(result) {
-      pendingLote = null;
-      if (!result.accepted || !Number.isInteger(result.lote) || result.lote < 1 || result.lote > TOTAL_LOTES) {
+      const requested = pendingLotes || [];
+      pendingLotes = null;
+      if (!result || typeof result !== "object") {
         setLotControlsLocked(false);
-        alert(result.message || "No se pudo reservar el lote.");
-        setStatus("Lote no reservado", false);
+        alert("El organizador envió una respuesta inválida al reservar los lotes.");
         return;
       }
-      claimedLote = result.lote;
-      currentLote = result.lote;
-      document.getElementById("loteInput").value = String(result.lote);
-      localStorage.setItem(`guro_lote_${myRoomCode}`, String(result.lote));
-      setLotControlsLocked(true);
-      loadLote();
-      setStatus(`Conectado · Lote ${result.lote}`, true);
+      const accepted = normalizeLotes(result.accepted);
+      const rejected = Array.isArray(result.rejected) ? result.rejected : [];
+      claimedLotes = normalizeLotes([...claimedLotes, ...accepted]);
+      selectedLotes = normalizeLotes([
+        ...claimedLotes,
+        ...selectedLotes.filter(lote => accepted.includes(lote))
+      ]);
+      if (myRoomCode && claimedLotes.length) {
+        localStorage.setItem(`guro_lotes_${myRoomCode}`, JSON.stringify(claimedLotes));
+      }
+      setLotControlsLocked(false);
+      renderSelectedLotes();
+      renderPlayerCards();
+      if (rejected.length || accepted.length < requested.length) {
+        const rejectedLots = rejected
+          .filter(item => item && typeof item === "object")
+          .map(item => item.lote)
+          .filter(Number.isInteger);
+        alert(rejectedLots.length
+          ? `No se reservaron los lotes: ${rejectedLots.join(", ")}. Puede que estén ocupados o hayas alcanzado el máximo de ${MAX_PLAYER_LOTES}.`
+          : result.message || "No se pudieron reservar todos los lotes.");
+      }
+      setStatus(claimedLotes.length
+        ? `Conectado · ${claimedLotes.length} lote(s)`
+        : "Sin lotes reservados", claimedLotes.length > 0);
     }
 
     function setLotControlsLocked(locked) {
       document.getElementById("loteInput").disabled = locked;
-      document.querySelector('#view-player button[onclick="loadLote()"]').disabled = locked;
+      document.querySelector('#view-player button[onclick="addPlayerLot()"]').disabled = locked;
+      document.querySelectorAll(".remove-lot").forEach(button => {
+        button.disabled = locked || claimedLotes.includes(Number(button.dataset.lote));
+      });
     }
 
     function renderWinners() {
       const results = document.getElementById("winnerResults");
       if (!results) return;
       results.replaceChildren();
+      renderWinnerHistory();
       const winners = new Map();
       lotReservations.forEach(({ lote }) => {
         LOTES[lote].forEach(card => {
-          if (cardWins(card)) winners.set(card.id, { card, lote });
+          const patterns = winningPatterns(card)
+            .filter(pattern => winPattern === "all" || pattern === winPattern)
+            .filter(pattern => !winnerHistory.some(entry =>
+              entry.gameId === currentGameId &&
+              entry.lote === lote &&
+              entry.cardId === card.id &&
+              entry.pattern === pattern
+            ));
+          if (patterns.length) winners.set(card.id, { card, lote, patterns });
         });
       });
       if (!winners.size) {
-        results.textContent = "Aún no hay cartones ganadores.";
+        results.textContent = "Aún no hay cartones nuevos para verificar.";
         return;
       }
-      winners.forEach(({ card, lote }) => {
+      winners.forEach(({ card, lote, patterns }) => {
         const item = document.createElement("article");
         item.className = "winner-item";
         const title = document.createElement("h4");
         title.textContent = `Lote ${lote} — Cartón ${card.id}`;
-        item.append(title, createCardElement(card));
+        const figures = document.createElement("p");
+        figures.textContent = `Figura(s): ${patterns.map(patternLabel).join(", ")}`;
+        const confirmButton = document.createElement("button");
+        confirmButton.className = "btn btn-success";
+        confirmButton.textContent = "Confirmar victoria";
+        confirmButton.onclick = () => confirmWinner(lote, card.id);
+        item.append(title, figures, createCardElement(card), confirmButton);
         results.appendChild(item);
       });
+    }
+
+    function renderWinnerHistory() {
+      const list = document.getElementById("winnerHistory");
+      if (!list) return;
+      list.replaceChildren();
+      if (!winnerHistory.length) {
+        list.textContent = "Todavía no hay victorias confirmadas.";
+        return;
+      }
+      winnerHistory.forEach(entry => {
+        const item = document.createElement("div");
+        item.className = "reservation-item";
+        const repeated = entry.previousWins
+          ? ` ⚠️ Repetición: esta carta ya había ganado ${entry.previousWins} ${entry.previousWins === 1 ? "vez" : "veces"}.`
+          : "";
+        item.textContent =
+          `Victoria confirmada · Lote ${entry.lote} · Cartón ${entry.cardId} · Figura: ${patternLabel(entry.pattern)} · ${new Date(entry.confirmedAt).toLocaleString()}${repeated}`;
+        list.appendChild(item);
+      });
+    }
+
+    function confirmWinner(lote, cardId) {
+      if (!hostAuthenticated || !hostPeer?.open) {
+        alert("Solo el organizador autorizado puede confirmar una victoria.");
+        return;
+      }
+      const card = LOTES[lote]?.find(candidate => candidate.id === cardId);
+      if (!card) return;
+      const patterns = winningPatterns(card)
+        .filter(pattern => winPattern === "all" || pattern === winPattern)
+        .filter(pattern => !winnerHistory.some(entry =>
+          entry.gameId === currentGameId &&
+          entry.lote === lote &&
+          entry.cardId === cardId &&
+          entry.pattern === pattern
+        ));
+      if (!patterns.length) {
+        alert("Esta carta ya fue confirmada para las figuras actuales, o ya no las cumple.");
+        renderWinners();
+        return;
+      }
+
+      let previousWins = winnerHistory.filter(entry =>
+        entry.lote === lote && entry.cardId === cardId
+      ).length;
+      let repeated = false;
+      patterns.forEach(pattern => {
+        if (previousWins > 0) repeated = true;
+        winnerHistory.unshift({
+          gameId: currentGameId,
+          lote,
+          cardId,
+          pattern,
+          previousWins,
+          confirmedAt: new Date().toISOString()
+        });
+        previousWins++;
+      });
+      if (repeated) {
+        const total = winnerHistory.filter(entry => entry.lote === lote && entry.cardId === cardId).length;
+        alert(`El cartón ${cardId} ya había ganado antes. Ahora tiene ${total} ${total === 1 ? "victoria" : "victorias"} registradas.`);
+      }
+      renderWinners();
+      renderWinnerHistory();
     }
 
     function renderReservations() {
@@ -611,7 +773,10 @@
       if (!hostAuthenticated || !hostPeer?.open) return alert("Solo el organizador autorizado puede iniciar una nueva partida.");
       if (!confirm("¿Crear una nueva partida y borrar todas las bolas?")) return;
       calledBalls = [];
+      winnerHistory = [];
+      currentGameId++;
       updateGameUI();
+      renderWinnerHistory();
       broadcastState();
     }
 
@@ -655,7 +820,7 @@
       document.querySelectorAll(".b75-cell").forEach(cell => {
         cell.classList.toggle("called", calledBalls.includes(Number(cell.dataset.number)));
       });
-      if (!document.getElementById("loteContainer").classList.contains("hidden")) loadLote();
+      renderPlayerCards();
       renderWinners();
     }
 
@@ -672,7 +837,7 @@
       }
     }
 
-    function cardWins(card) {
+    function winningPatterns(card) {
       const called = new Set(calledBalls);
       const marked = card.grid.map(row => row.map(value => value === "FREE" || called.has(value)));
       const hasLine =
@@ -685,7 +850,18 @@
       const hasSmallSquare = [1, 2, 3].every(r => [1, 2, 3].every(c => marked[r][c]));
       const hasFullCard = marked.every(row => row.every(Boolean));
       const patterns = { line: hasLine, corners: hasCorners, largeCross: hasLargeCross, smallSquare: hasSmallSquare, full: hasFullCard };
-      return winPattern === "all" ? Object.values(patterns).some(Boolean) : Boolean(patterns[winPattern]);
+      return Object.keys(patterns).filter(pattern => patterns[pattern]);
+    }
+
+    function patternLabel(pattern) {
+      const labels = {
+        line: "Línea",
+        corners: "4 esquinas",
+        largeCross: "Cruz grande",
+        smallSquare: "Cuadro pequeño",
+        full: "Cartón lleno"
+      };
+      return labels[pattern] || pattern;
     }
 
     function createCardElement(card) {
@@ -696,12 +872,6 @@
       const title = document.createElement("span");
       title.textContent = "Cartón " + card.id;
       header.appendChild(title);
-      if (cardWins(card)) {
-        const badge = document.createElement("span");
-        badge.className = "winner-badge";
-        badge.textContent = "¡GANADOR!";
-        header.appendChild(badge);
-      }
       cardEl.appendChild(header);
       const letters = document.createElement("div");
       letters.className = "bingo-letters";
@@ -729,31 +899,95 @@
       return cardEl;
     }
 
-    function loadLote() {
-      const input = document.getElementById("loteInput");
-      let lote = Number(input.value);
-      if (claimedLote !== null) {
-        lote = claimedLote;
-        input.value = String(claimedLote);
-      }
+    function addPlayerLot() {
+      const lote = Number(document.getElementById("loteInput").value);
       if (!Number.isInteger(lote) || lote < 1 || lote > TOTAL_LOTES) {
-        lote = 1;
-        input.value = "1";
+        alert(`Ingresa un lote entre 1 y ${TOTAL_LOTES}.`);
+        return;
       }
-      currentLote = lote;
-      reportSelectedLote();
+      if (selectedLotes.includes(lote)) {
+        alert(`El lote ${lote} ya está en tu selección.`);
+        return;
+      }
+      if (selectedLotes.length >= MAX_PLAYER_LOTES) {
+        alert(`Puedes seleccionar hasta ${MAX_PLAYER_LOTES} lotes.`);
+        return;
+      }
+      selectedLotes = normalizeLotes([...selectedLotes, lote]);
+      renderSelectedLotes();
+      renderPlayerCards();
+      reportSelectedLotes();
+    }
+
+    function removePlayerLot(lote) {
+      if (claimedLotes.includes(lote) || pendingLotes !== null) return;
+      selectedLotes = selectedLotes.filter(selected => selected !== lote);
+      renderSelectedLotes();
+      renderPlayerCards();
+    }
+
+    function renderSelectedLotes() {
+      const list = document.getElementById("selectedLots");
+      list.replaceChildren();
+      const summary = document.createElement("div");
+      summary.style.gridColumn = "1 / -1";
+      summary.textContent = `Lotes seleccionados: ${selectedLotes.length}/${MAX_PLAYER_LOTES}`;
+      list.appendChild(summary);
+      if (!selectedLotes.length) {
+        const empty = document.createElement("div");
+        empty.textContent = "Agrega un lote para mostrar sus cartones.";
+        list.appendChild(empty);
+        return;
+      }
+      selectedLotes.forEach(lote => {
+        const item = document.createElement("div");
+        item.className = `reservation-item ${claimedLotes.includes(lote) ? "online" : ""}`;
+        const status = claimedLotes.includes(lote)
+          ? "Reservado"
+          : pendingLotes?.includes(lote)
+            ? "Reservando..."
+            : "Seleccionado";
+        const label = document.createElement("span");
+        label.textContent = `Lote ${lote} · ${status}`;
+        item.appendChild(label);
+        if (!claimedLotes.includes(lote)) {
+          const remove = document.createElement("button");
+          remove.className = "btn btn-danger remove-lot";
+          remove.dataset.lote = lote;
+          remove.textContent = "Quitar";
+          remove.disabled = pendingLotes !== null;
+          remove.onclick = () => removePlayerLot(lote);
+          item.appendChild(remove);
+        }
+        list.appendChild(item);
+      });
+    }
+
+    function renderPlayerCards() {
       const container = document.getElementById("loteContainer");
       container.replaceChildren();
-      LOTES[lote].forEach(card => container.appendChild(createCardElement(card)));
+      selectedLotes.forEach(lote => {
+        const heading = document.createElement("h3");
+        heading.style.gridColumn = "1 / -1";
+        heading.textContent = `Lote ${lote}`;
+        container.appendChild(heading);
+        LOTES[lote].forEach(card => container.appendChild(createCardElement(card)));
+      });
     }
 
     function shareWhatsApp() {
-      const lote = document.getElementById("loteInput").value || "1";
+      if (!selectedLotes.length) {
+        alert("Agrega al menos un lote antes de compartir.");
+        return;
+      }
+      const lots = selectedLotes.join(",");
       const room = document.getElementById("roomInput").value.trim().toUpperCase();
       const url = new URL(window.location.href);
       if (room) url.searchParams.set("room", room);
-      url.searchParams.set("lote", lote);
-      const text = `Cartones de Bingo - Lote ${lote}${room ? ` - Sala ${room}` : ""}: ${url.href}`;
+      url.searchParams.delete("lote");
+      url.searchParams.delete("lotes");
+      if (lots) url.searchParams.set("lotes", lots);
+      const text = `Cartones de Bingo - Lotes ${lots || "1"}${room ? ` - Sala ${room}` : ""}: ${url.href}`;
       window.open("https://wa.me/?text=" + encodeURIComponent(text), "_blank");
     }
 
@@ -767,15 +1001,16 @@
 
     generateAllLotes();
     buildBoard75();
-    loadLote();
+    renderSelectedLotes();
+    renderPlayerCards();
     updateGameUI();
 
     const params = new URLSearchParams(window.location.search);
     if (params.has("room")) document.getElementById("roomInput").value = params.get("room").toUpperCase();
-    if (params.has("lote")) {
-      document.getElementById("loteInput").value = params.get("lote");
-      loadLote();
-    }
+    if (params.has("lotes")) selectedLotes = normalizeLotes(params.get("lotes").split(","));
+    else if (params.has("lote")) selectedLotes = normalizeLotes([params.get("lote")]);
+    renderSelectedLotes();
+    renderPlayerCards();
     if (params.has("room")) joinRoom();
   </script>
   <script>
