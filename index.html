@@ -22,6 +22,7 @@
       --marked: #ef4444;
       --free: #10b981;
     }
+
     body.role-player { --primary: #166534; --secondary: #15803d; --bg: #f0fdf4; --marked: #16a34a; }
     body.role-admin { --primary: #991b1b; --secondary: #dc2626; --bg: #fef2f2; --marked: #dc2626; }
     * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
@@ -59,6 +60,9 @@
     body.role-admin #hostRoomCode, body.role-admin #peerCount { color: #991b1b !important; }
     .lote-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 15px; }
     .bingo-card { background: white; border: 2px solid var(--primary); border-radius: 8px; overflow: hidden; }
+    .admin-card { display: flex; flex-direction: column; gap: 6px; }
+    .admin-card.locked .bingo-card { opacity: .58; }
+    .admin-card.locked::before { content: "Carta bloqueada"; color: #991b1b; font-weight: 700; }
     .card-header { background: var(--primary); color: white; font-weight: bold; font-size: .9rem; display: flex; justify-content: space-between; padding: 6px 10px; }
     .bingo-letters { display: grid; grid-template-columns: repeat(5, 1fr); background: var(--secondary); color: white; font-weight: 900; text-align: center; padding: 4px 0; }
     .bingo-cells { display: grid; grid-template-columns: repeat(5, 1fr); }
@@ -70,6 +74,9 @@
     .reservation-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
     .reservation-item { padding: 8px 10px; border-radius: 6px; background: #f1f5f9; }
     .reservation-item.online { background: #dcfce7; }
+    .reservation-item.offline { background: #f1f5f9; }
+    .reservation-item.locked { background: #fee2e2; }
+    .winner-item.tie { border: 2px solid #f59e0b; background: #fffbeb; }
     .hidden { display: none; }
     .board-75 { display: grid; grid-template-columns: repeat(15, 1fr); gap: 4px; margin-top: 10px; }
     .b75-cell { padding: 6px 2px; text-align: center; background: #e2e8f0; border-radius: 4px; font-size: .85rem; font-weight: bold; cursor: pointer; }
@@ -105,12 +112,17 @@
           <button class="btn btn-success" onclick="joinRoom()">🔗 Conectar</button>
         </div>
         <div class="controls-row">
+          <label for="playerNameInput"><strong>Tu nombre:</strong></label>
+          <input type="text" id="playerNameInput" maxlength="40" placeholder="Nombre del jugador" autocomplete="name">
+        </div>
+        <div id="roomNameDisplay" class="mode-banner hidden"></div>
+        <div class="controls-row">
           <label for="loteInput"><strong>Agregar lote (1 al 600):</strong></label>
           <input type="number" id="loteInput" min="1" max="600" value="2" style="width:100px">
           <button class="btn" onclick="addPlayerLot()">Agregar lote</button>
           <button class="btn btn-whatsapp" onclick="shareWhatsApp()">📲 Compartir en WhatsApp</button>
         </div>
-        <p style="font-size:.82rem;color:#475569;margin:0">Puedes agregar hasta 20 lotes. Los lotes disponibles quedarán reservados para ti al conectarte.</p>
+        <p style="font-size:.82rem;color:#475569;margin:0">Puedes agregar hasta 20 lotes. Los lotes disponibles quedarán reservados para ti al conectarte. Cada lote tiene 4 cartones.</p>
         <div id="selectedLots" class="reservation-list" aria-live="polite"></div>
       </div>
       <div id="loteContainer" class="lote-grid"></div>
@@ -132,6 +144,11 @@
             <div style="font-size:.8rem">Jugadores conectados ahora: <strong id="peerCount">0</strong></div>
           </div>
           <button class="btn btn-whatsapp" onclick="shareInviteLink()">📲 Enviar Enlace Directo al Grupo</button>
+        </div>
+        <div class="controls-row">
+          <label for="roomNameInput"><strong>Nombre corto de la sala:</strong></label>
+          <input type="text" id="roomNameInput" maxlength="40" placeholder="Ej: Bingo familiar">
+          <button class="btn" onclick="saveRoomName()">Guardar nombre</button>
         </div>
         <div class="controls-row">
           <button class="btn btn-success" onclick="drawBall()">🎲 Sacar Bola Aleatoria</button>
@@ -157,6 +174,7 @@
             <input type="number" id="adminLotInput" min="1" max="600" value="1" style="width:100px">
             <button class="btn" onclick="loadAdminLote()">Ver cartones</button>
           </div>
+          <div id="adminLotInfo" aria-live="polite"></div>
           <div id="adminLotCards" class="lote-grid"></div>
         </section>
         <section aria-live="polite" style="margin-top:18px">
@@ -216,6 +234,10 @@
     let pendingLotes = null;
     let winnerHistory = [];
     let currentGameId = 1;
+    let winnerByPattern = new Map();
+    let roomName = "";
+    let stateRevision = 0;
+    let lastAppliedRevision = -1;
     let peer = null;
     let hostPeer = null;
     let hostConn = null;
@@ -229,12 +251,37 @@
     const connections = [];
     const lotReservations = new Map();
     const playerReservations = new Map();
+    const lockedLotes = new Set();
+    const lockedCards = new Set();
     let myRoomCode = "";
 
     function setStatus(text, isOnline) {
       const el = document.getElementById("connStatus");
       el.textContent = text;
       el.classList.toggle("online", Boolean(isOnline));
+    }
+
+    function updateRoomNameDisplay() {
+      const display = document.getElementById("roomNameDisplay");
+      display.textContent = roomName
+        ? `Sala: ${roomName}${myRoomCode ? ` · Código: ${myRoomCode}` : ""}`
+        : "";
+      display.classList.toggle("hidden", !roomName);
+    }
+
+    function saveRoomName() {
+      if (!hostAuthenticated || !hostPeer?.open) {
+        alert("Solo el organizador puede cambiar el nombre de la sala.");
+        return;
+      }
+      const name = document.getElementById("roomNameInput").value.trim().slice(0, 40);
+      if (!name) {
+        alert("Escribe un nombre corto para la sala.");
+        return;
+      }
+      roomName = name;
+      updateRoomNameDisplay();
+      broadcastState();
     }
 
     function switchTab(tab) {
@@ -314,8 +361,17 @@
       connections.length = 0;
       lotReservations.clear();
       playerReservations.clear();
+      lockedLotes.clear();
+      lockedCards.clear();
+      winnerByPattern.clear();
+      winnerHistory = [];
+      roomName = "";
+      stateRevision = 0;
 
       myRoomCode = randomRoomCode();
+      roomName = "Sala de Bingo";
+      document.getElementById("roomNameInput").value = roomName;
+      updateRoomNameDisplay();
       document.getElementById("hostRoomCode").textContent = myRoomCode;
       setStatus("Iniciando sala...", false);
       let startingPeer;
@@ -341,17 +397,24 @@
         connections.push(conn);
         conn.on("open", () => {
           if (hostPeer !== startingPeer) return;
-          conn.send({ type: "state", calledBalls, winPattern });
+          sendStateToConnection(conn);
           updatePeerCount();
         });
         conn.on("data", data => {
           if (hostPeer !== startingPeer || data?.type !== "claimLots") return;
           const player = typeof data.playerId === "string" ? data.playerId : "";
-          const result = reservePlayerLots(player, data.lotes, conn);
-          conn.send({ type: "claimResult", ...result });
+          const result = reservePlayerLots(player, data.lotes, data.playerName, conn);
+          if (conn.open) {
+            try {
+              conn.send({ type: "claimResult", ...result });
+            } catch (error) {
+              console.error("No se pudo responder a la solicitud de lotes.", error);
+            }
+          }
           if (result.accepted.length) {
             renderReservations();
             renderWinners();
+            broadcastState();
           }
         });
         conn.on("close", () => {
@@ -386,10 +449,12 @@
       });
     }
 
-    function reservePlayerLots(player, lots, conn) {
+    function reservePlayerLots(player, lots, displayName, conn) {
       if (!/^[\w-]{16,80}$/.test(player) || !Array.isArray(lots) || lots.length > MAX_PLAYER_LOTES) {
         return { accepted: [], rejected: [], message: "Solicitud de lotes inválida." };
       }
+      const playerName = typeof displayName === "string" ? displayName.trim().slice(0, 40) : "";
+      if (!playerName) return { accepted: [], rejected: [], message: "Escribe tu nombre antes de reservar." };
       if (conn.playerId && conn.playerId !== player) {
         return { accepted: [], rejected: [], message: "Esta conexión ya tiene una identidad asignada." };
       }
@@ -413,8 +478,12 @@
           rejected.push({ lote, message: `El lote ${lote} ya está ocupado.` });
           continue;
         }
+        if (lockedLotes.has(lote) && owner?.playerId !== player) {
+          rejected.push({ lote, message: `El lote ${lote} está bloqueado por el organizador.` });
+          continue;
+        }
         existingPlayer.lotes.add(lote);
-        const reservation = { playerId: player, lote, conn };
+        const reservation = { playerId: player, playerName, lote, conn };
         lotReservations.set(lote, reservation);
         accepted.push(lote);
       }
@@ -426,9 +495,13 @@
         }
         conn.playerId = player;
         existingPlayer.conn = conn;
+        existingPlayer.playerName = playerName;
         existingPlayer.lotes.forEach(lote => {
           const reservation = lotReservations.get(lote);
-          if (reservation?.playerId === player) reservation.conn = conn;
+          if (reservation?.playerId === player) {
+            reservation.conn = conn;
+            reservation.playerName = playerName;
+          }
         });
         playerReservations.set(player, existingPlayer);
       }
@@ -446,12 +519,21 @@
         alert("Ingresa un código válido, por ejemplo BINGO-123456.");
         return;
       }
+      const playerNameInput = document.getElementById("playerNameInput");
+      const playerName = playerNameInput.value.trim();
+      if (!playerName) {
+        alert("Escribe tu nombre antes de conectarte y reservar lotes.");
+        playerNameInput.focus();
+        return;
+      }
+      localStorage.setItem("guro_player_name", playerName);
       const oldConn = hostConn;
       hostConn = null;
       oldConn?.close();
       const oldPeer = peer;
       peer = null;
       oldPeer?.destroy();
+      lastAppliedRevision = -1;
       claimedLotes = [];
       pendingLotes = null;
       setLotControlsLocked(false);
@@ -475,7 +557,7 @@
         });
         conn.on("data", data => {
           if (peer !== joiningPeer || hostConn !== conn || !data || typeof data !== "object") return;
-          if (data.type === "state") applyRemoteState(data.calledBalls, data.winPattern);
+          if (data.type === "state") applyRemoteState(data);
           if (data.type === "claimResult") handleClaimResult(data);
           if (data.type === "sessionReplaced") {
             setStatus("Esta cuenta ya está conectada en otro dispositivo.", false);
@@ -517,11 +599,31 @@
       });
     }
 
-    function applyRemoteState(balls, pattern) {
-      calledBalls = Array.isArray(balls)
-        ? [...new Set(balls.filter(number => Number.isInteger(number) && number >= 1 && number <= 75))]
+    function applyRemoteState(state) {
+      if (!state || typeof state !== "object") return;
+      if (Number.isInteger(state.revision)) {
+        if (state.revision <= lastAppliedRevision) return;
+        lastAppliedRevision = state.revision;
+      } else {
+        lastAppliedRevision++;
+      }
+      calledBalls = Array.isArray(state.calledBalls)
+        ? [...new Set(state.calledBalls.filter(number => Number.isInteger(number) && number >= 1 && number <= 75))]
         : [];
-      winPattern = VALID_PATTERNS.includes(pattern) ? pattern : "all";
+      winPattern = VALID_PATTERNS.includes(state.winPattern) ? state.winPattern : "all";
+      roomName = typeof state.roomName === "string" ? state.roomName.slice(0, 40) : "";
+      lockedLotes.clear();
+      if (Array.isArray(state.lockedLotes)) {
+        state.lockedLotes.filter(Number.isInteger).forEach(lote => {
+          if (lote >= 1 && lote <= TOTAL_LOTES) lockedLotes.add(lote);
+        });
+      }
+      lockedCards.clear();
+      if (Array.isArray(state.lockedCards)) {
+        state.lockedCards.filter(id => typeof id === "string" && /^\d+-[A-D]$/.test(id))
+          .forEach(id => lockedCards.add(id));
+      }
+      updateRoomNameDisplay();
       document.getElementById("winPattern").value = winPattern;
       updateGameUI();
     }
@@ -533,10 +635,31 @@
       document.getElementById("peerCount").textContent = connections.length;
     }
 
+    function createGameState() {
+      return {
+        type: "state",
+        revision: ++stateRevision,
+        calledBalls: [...calledBalls],
+        winPattern,
+        roomName,
+        lockedLotes: [...lockedLotes],
+        lockedCards: [...lockedCards]
+      };
+    }
+
+    function sendStateToConnection(conn, state = createGameState()) {
+      if (!conn.open) return;
+      try {
+        conn.send(state);
+      } catch (error) {
+        console.error("No se pudo enviar el estado actualizado del juego.", error);
+      }
+    }
+
     function broadcastState() {
-      const state = { type: "state", calledBalls, winPattern };
+      const state = createGameState();
       for (let i = connections.length - 1; i >= 0; i--) {
-        if (connections[i].open) connections[i].send(state);
+        if (connections[i].open) sendStateToConnection(connections[i], state);
         else connections.splice(i, 1);
       }
       updatePeerCount();
@@ -573,7 +696,19 @@
       pendingLotes = toClaim;
       setLotControlsLocked(true);
       setStatus(`Reservando ${toClaim.length} lote(s)...`, false);
-      hostConn.send({ type: "claimLots", playerId, lotes: toClaim });
+      try {
+        hostConn.send({
+          type: "claimLots",
+          playerId,
+          playerName: document.getElementById("playerNameInput").value.trim(),
+          lotes: toClaim
+        });
+      } catch (error) {
+        pendingLotes = null;
+        setLotControlsLocked(false);
+        console.error("No se pudo enviar la solicitud de reserva.", error);
+        setStatus("Error al reservar lotes", false);
+      }
     }
 
     function handleClaimResult(result) {
@@ -624,36 +759,51 @@
       if (!results) return;
       results.replaceChildren();
       renderWinnerHistory();
-      const winners = new Map();
-      lotReservations.forEach(({ lote }) => {
-        LOTES[lote].forEach(card => {
-          const patterns = winningPatterns(card)
-            .filter(pattern => winPattern === "all" || pattern === winPattern)
-            .filter(pattern => !winnerHistory.some(entry =>
-              entry.gameId === currentGameId &&
-              entry.lote === lote &&
-              entry.cardId === card.id &&
-              entry.pattern === pattern
-            ));
-          if (patterns.length) winners.set(card.id, { card, lote, patterns });
-        });
-      });
-      if (!winners.size) {
-        results.textContent = "Aún no hay cartones nuevos para verificar.";
+      const pending = [...winnerByPattern.entries()].filter(([, result]) => !result.confirmed);
+      const currentPending = pending.map(([pattern, result]) => [
+        pattern,
+        {
+          ...result,
+          cards: result.cards.filter(candidate => {
+            const card = LOTES[candidate.lote].find(value => value.id === candidate.cardId);
+            return card && winningPatterns(card).includes(pattern) &&
+              !lockedLotes.has(candidate.lote) && !lockedCards.has(candidate.cardId);
+          })
+        }
+      ]).filter(([, result]) => result.cards.length);
+      if (!currentPending.length) {
+        results.textContent = "No hay victorias nuevas para verificar.";
         return;
       }
-      winners.forEach(({ card, lote, patterns }) => {
+      currentPending.forEach(([pattern, result]) => {
         const item = document.createElement("article");
-        item.className = "winner-item";
+        item.className = `winner-item ${result.cards.length > 1 ? "tie" : ""}`;
         const title = document.createElement("h4");
-        title.textContent = `Lote ${lote} — Cartón ${card.id}`;
+        title.textContent = result.cards.length > 1
+          ? `Empate en ${patternLabel(pattern)} · bola ${result.ballNumber}`
+          : `Ganador de ${patternLabel(pattern)} · bola ${result.ballNumber}`;
         const figures = document.createElement("p");
-        figures.textContent = `Figura(s): ${patterns.map(patternLabel).join(", ")}`;
+        figures.textContent = result.cards.length > 1
+          ? `${result.cards.length} cartones completaron la figura con la misma bola.`
+          : "Primer cartón en completar esta figura.";
         const confirmButton = document.createElement("button");
         confirmButton.className = "btn btn-success";
-        confirmButton.textContent = "Confirmar victoria";
-        confirmButton.onclick = () => confirmWinner(lote, card.id);
-        item.append(title, figures, createCardElement(card), confirmButton);
+        confirmButton.textContent = result.cards.length > 1
+          ? "Confirmar empate"
+          : "Confirmar ganador";
+        confirmButton.onclick = () => confirmWinner(pattern);
+        item.append(title, figures);
+        result.cards.forEach(candidate => {
+          if (lockedLotes.has(candidate.lote) || lockedCards.has(candidate.cardId)) return;
+          const entry = document.createElement("div");
+          const owner = lotReservations.get(candidate.lote);
+          const label = document.createElement("p");
+          label.textContent = `Lote ${candidate.lote} · Cartón ${candidate.cardId} · ${owner?.playerName || "Jugador"}`;
+          const card = LOTES[candidate.lote].find(value => value.id === candidate.cardId);
+          if (card) entry.append(label, createCardElement(card));
+          item.appendChild(entry);
+        });
+        item.appendChild(confirmButton);
         results.appendChild(item);
       });
     }
@@ -673,51 +823,54 @@
           ? ` ⚠️ Repetición: esta carta ya había ganado ${entry.previousWins} ${entry.previousWins === 1 ? "vez" : "veces"}.`
           : "";
         item.textContent =
-          `Victoria confirmada · Lote ${entry.lote} · Cartón ${entry.cardId} · Figura: ${patternLabel(entry.pattern)} · ${new Date(entry.confirmedAt).toLocaleString()}${repeated}`;
+            `Victoria confirmada · ${entry.playerName} · Lote ${entry.lote} · Cartón ${entry.cardId} · Figura: ${patternLabel(entry.pattern)} · Bola ${entry.ballNumber} · ${new Date(entry.confirmedAt).toLocaleString()}${repeated}`;
         list.appendChild(item);
       });
     }
 
-    function confirmWinner(lote, cardId) {
+    function confirmWinner(pattern) {
       if (!hostAuthenticated || !hostPeer?.open) {
         alert("Solo el organizador autorizado puede confirmar una victoria.");
         return;
       }
-      const card = LOTES[lote]?.find(candidate => candidate.id === cardId);
-      if (!card) return;
-      const patterns = winningPatterns(card)
-        .filter(pattern => winPattern === "all" || pattern === winPattern)
-        .filter(pattern => !winnerHistory.some(entry =>
-          entry.gameId === currentGameId &&
-          entry.lote === lote &&
-          entry.cardId === cardId &&
-          entry.pattern === pattern
-        ));
-      if (!patterns.length) {
-        alert("Esta carta ya fue confirmada para las figuras actuales, o ya no las cumple.");
+      const result = winnerByPattern.get(pattern);
+      if (!result || result.confirmed) {
+        alert("Esta figura ya tiene ganador confirmado.");
         renderWinners();
         return;
       }
-
-      let previousWins = winnerHistory.filter(entry =>
-        entry.lote === lote && entry.cardId === cardId
-      ).length;
-      let repeated = false;
-      patterns.forEach(pattern => {
-        if (previousWins > 0) repeated = true;
+      const validCards = result.cards.filter(candidate =>
+        !lockedLotes.has(candidate.lote) &&
+        !lockedCards.has(candidate.cardId) &&
+        LOTES[candidate.lote].some(card =>
+          card.id === candidate.cardId && winningPatterns(card).includes(pattern)
+        )
+      );
+      if (!validCards.length) {
+        alert("Los cartones ya no cumplen la figura o están bloqueados.");
+        renderWinners();
+        return;
+      }
+      let repeatedWins = 0;
+      validCards.forEach(candidate => {
+        const previousWins = winnerHistory.filter(entry =>
+          entry.lote === candidate.lote && entry.cardId === candidate.cardId
+        ).length;
+        if (previousWins) repeatedWins++;
         winnerHistory.unshift({
           gameId: currentGameId,
-          lote,
-          cardId,
+          lote: candidate.lote,
+          cardId: candidate.cardId,
+          playerName: lotReservations.get(candidate.lote)?.playerName || "Jugador",
           pattern,
           previousWins,
+          ballNumber: result.ballNumber,
           confirmedAt: new Date().toISOString()
         });
-        previousWins++;
       });
-      if (repeated) {
-        const total = winnerHistory.filter(entry => entry.lote === lote && entry.cardId === cardId).length;
-        alert(`El cartón ${cardId} ya había ganado antes. Ahora tiene ${total} ${total === 1 ? "victoria" : "victorias"} registradas.`);
+      result.confirmed = true;
+      if (repeatedWins) {
+        alert(`${repeatedWins} cartón(es) de esta figura ya habían ganado en otra figura. La repetición quedó anotada en el historial.`);
       }
       renderWinners();
       renderWinnerHistory();
@@ -733,8 +886,22 @@
       }
       Array.from(lotReservations.values()).sort((a, b) => a.lote - b.lote).forEach(reservation => {
         const item = document.createElement("div");
-        item.className = `reservation-item ${reservation.conn?.open ? "online" : "offline"}`;
-        item.textContent = `Lote ${reservation.lote} · ${reservation.conn?.open ? "En línea" : "Desconectado"}`;
+        item.className = `reservation-item ${lockedLotes.has(reservation.lote) ? "locked" : reservation.conn?.open ? "online" : "offline"}`;
+        const label = document.createElement("span");
+        label.textContent = `Lote ${reservation.lote} · ${reservation.playerName || "Jugador"} · ${reservation.conn?.open ? "En línea" : "Desconectado"}${lockedLotes.has(reservation.lote) ? " · Bloqueado" : ""}`;
+        const view = document.createElement("button");
+        view.className = "btn";
+        view.textContent = "Ver lote";
+        view.onclick = () => {
+          document.getElementById("adminLotInput").value = String(reservation.lote);
+          loadAdminLote();
+          document.getElementById("adminLotCards").scrollIntoView({ behavior: "smooth", block: "nearest" });
+        };
+        const lock = document.createElement("button");
+        lock.className = "btn btn-danger";
+        lock.textContent = lockedLotes.has(reservation.lote) ? "Desbloquear lote" : "Bloquear lote";
+        lock.onclick = () => toggleLotLock(reservation.lote);
+        item.append(label, view, lock);
         list.appendChild(item);
       });
     }
@@ -748,23 +915,73 @@
       }
       const cards = document.getElementById("adminLotCards");
       cards.replaceChildren();
-      LOTES[lote].forEach(card => cards.appendChild(createCardElement(card)));
+      const reservation = lotReservations.get(lote);
+      const info = document.getElementById("adminLotInfo");
+      info.replaceChildren();
+      const status = document.createElement("p");
+      status.textContent = reservation
+        ? `Lote ${lote} · Comprado por: ${reservation.playerName || "Nombre no disponible"}`
+        : `Lote ${lote} · Sin asignar`;
+      const lock = document.createElement("button");
+      lock.className = "btn btn-danger";
+      lock.textContent = lockedLotes.has(lote) ? "Desbloquear lote" : "Bloquear lote";
+      lock.onclick = () => toggleLotLock(lote);
+      info.append(status, lock);
+      LOTES[lote].forEach(card => cards.appendChild(createAdminCardElement(card)));
+    }
+
+    function createAdminCardElement(card) {
+      const wrapper = document.createElement("div");
+      const locked = lockedCards.has(card.id);
+      wrapper.className = "admin-card";
+      if (locked) wrapper.classList.add("locked");
+      wrapper.appendChild(createCardElement(card));
+      const button = document.createElement("button");
+      button.className = "btn btn-danger";
+      button.textContent = locked ? "Desbloquear carta" : "Bloquear carta";
+      button.onclick = () => toggleCardLock(card.id);
+      wrapper.appendChild(button);
+      return wrapper;
+    }
+
+    function toggleLotLock(lote) {
+      if (!hostAuthenticated || !hostPeer?.open) return alert("Solo el organizador puede bloquear lotes.");
+      if (lockedLotes.has(lote)) lockedLotes.delete(lote);
+      else lockedLotes.add(lote);
+      renderReservations();
+      loadAdminLote();
+      renderWinners();
+      broadcastState();
+    }
+
+    function toggleCardLock(cardId) {
+      if (!hostAuthenticated || !hostPeer?.open) return alert("Solo el organizador puede bloquear cartas.");
+      if (lockedCards.has(cardId)) lockedCards.delete(cardId);
+      else lockedCards.add(cardId);
+      loadAdminLote();
+      renderWinners();
+      broadcastState();
     }
 
     function drawBall() {
       if (!hostAuthenticated || !hostPeer?.open) return alert("Solo el organizador autorizado puede sacar bolas.");
       const available = Array.from({ length: 75 }, (_, i) => i + 1).filter(number => !calledBalls.includes(number));
       if (!available.length) return alert("Ya se cantaron las 75 bolas.");
+      const previousBalls = [...calledBalls];
       calledBalls.push(available[Math.floor(Math.random() * available.length)]);
+      captureFigureWinners(previousBalls);
       updateGameUI();
       broadcastState();
     }
 
     function toggleBall(number) {
       if (!hostAuthenticated || !hostPeer?.open) return alert("Solo el organizador autorizado puede corregir el tablero.");
+      const previousBalls = [...calledBalls];
       const index = calledBalls.indexOf(number);
       if (index >= 0) calledBalls.splice(index, 1);
       else calledBalls.push(number);
+      if (index < 0) captureFigureWinners(previousBalls);
+      else discardInvalidPendingWinners();
       updateGameUI();
       broadcastState();
     }
@@ -774,8 +991,11 @@
       if (!confirm("¿Crear una nueva partida y borrar todas las bolas?")) return;
       calledBalls = [];
       winnerHistory = [];
+      winnerByPattern.clear();
       currentGameId++;
       updateGameUI();
+      renderReservations();
+      loadAdminLote();
       renderWinnerHistory();
       broadcastState();
     }
@@ -837,8 +1057,8 @@
       }
     }
 
-    function winningPatterns(card) {
-      const called = new Set(calledBalls);
+    function winningPatterns(card, balls = calledBalls) {
+      const called = new Set(balls);
       const marked = card.grid.map(row => row.map(value => value === "FREE" || called.has(value)));
       const hasLine =
         marked.some(row => row.every(Boolean)) ||
@@ -851,6 +1071,49 @@
       const hasFullCard = marked.every(row => row.every(Boolean));
       const patterns = { line: hasLine, corners: hasCorners, largeCross: hasLargeCross, smallSquare: hasSmallSquare, full: hasFullCard };
       return Object.keys(patterns).filter(pattern => patterns[pattern]);
+    }
+
+    function captureFigureWinners(previousBalls) {
+      const previous = new Set();
+      lotReservations.forEach(({ lote }) => {
+        if (lockedLotes.has(lote)) return;
+        LOTES[lote].forEach(card => {
+          if (lockedCards.has(card.id)) return;
+          winningPatterns(card, previousBalls).forEach(pattern => previous.add(`${card.id}:${pattern}`));
+        });
+      });
+
+      const newlyCompleted = new Map();
+      lotReservations.forEach(({ lote, playerName }) => {
+        if (lockedLotes.has(lote)) return;
+        LOTES[lote].forEach(card => {
+          if (lockedCards.has(card.id)) return;
+          winningPatterns(card).forEach(pattern => {
+            if (previous.has(`${card.id}:${pattern}`)) return;
+            if (winPattern !== "all" && winPattern !== pattern) return;
+            if (winnerByPattern.has(pattern)) return;
+            if (!newlyCompleted.has(pattern)) newlyCompleted.set(pattern, []);
+            newlyCompleted.get(pattern).push({ lote, cardId: card.id, playerName: playerName || "Jugador" });
+          });
+        });
+      });
+
+      const ballNumber = calledBalls.find(number => !previousBalls.includes(number));
+      newlyCompleted.forEach((cards, pattern) => {
+        winnerByPattern.set(pattern, { ballNumber, cards, confirmed: false });
+      });
+    }
+
+    function discardInvalidPendingWinners() {
+      winnerByPattern.forEach((result, pattern) => {
+        if (result.confirmed) return;
+        result.cards = result.cards.filter(candidate => {
+          const card = LOTES[candidate.lote].find(value => value.id === candidate.cardId);
+          return card && winningPatterns(card).includes(pattern) &&
+            !lockedLotes.has(candidate.lote) && !lockedCards.has(candidate.cardId);
+        });
+        if (!result.cards.length) winnerByPattern.delete(pattern);
+      });
     }
 
     function patternLabel(pattern) {
@@ -943,7 +1206,9 @@
         const item = document.createElement("div");
         item.className = `reservation-item ${claimedLotes.includes(lote) ? "online" : ""}`;
         const status = claimedLotes.includes(lote)
-          ? "Reservado"
+          ? lockedLotes.has(lote) ? "Reservado · Bloqueado" : "Reservado"
+          : lockedLotes.has(lote)
+            ? "Bloqueado por el organizador"
           : pendingLotes?.includes(lote)
             ? "Reservando..."
             : "Seleccionado";
@@ -995,15 +1260,17 @@
       if (!myRoomCode) return;
       const url = new URL(window.location.href);
       url.searchParams.set("room", myRoomCode);
-      const text = `Únete a mi sala de Bingo: ${myRoomCode}\n${url.href}`;
+      const text = `Únete a ${roomName || "mi sala de Bingo"} (${myRoomCode})\n${url.href}`;
       window.open("https://wa.me/?text=" + encodeURIComponent(text), "_blank");
     }
 
     generateAllLotes();
     buildBoard75();
+    document.getElementById("playerNameInput").value = localStorage.getItem("guro_player_name") || "";
     renderSelectedLotes();
     renderPlayerCards();
     updateGameUI();
+    updateRoomNameDisplay();
 
     const params = new URLSearchParams(window.location.search);
     if (params.has("room")) document.getElementById("roomInput").value = params.get("room").toUpperCase();

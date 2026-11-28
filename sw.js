@@ -1,4 +1,4 @@
-const CACHE_NAME = "bingo-75-v1";
+const CACHE_NAME = "bingo-75-v2";
 const APP_SHELL = [
   "./",
   "./index.html",
